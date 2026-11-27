@@ -26,10 +26,28 @@ Enable parallel execution explicitly at runtime and choose the number of threads
 default is `-thread=1`, which preserves sequential execution even in an OpenMP
 build. A value greater than one requires an OpenMP build. OpenMP is used only for
 a fixed integer number of replications greater than one; the adaptive stopping
-rule remains sequential. Parallel random
-streams are reproducible across thread counts, but differ from the historical
-sequential seed sequence after the first replication. Simulations already in a
-parallel batch may finish even if an earlier replication fails.
+rule remains sequential. Simulations already in a parallel batch may finish even
+if an earlier replication fails.
+
+##### Randomness and reproducibility
+
+SOLAR's stochastic outputs depend on the random samples used by each
+replication. For fixed replications with `-thread=1`, SOLAR uses the historical
+sequential seed sequence: the next seed depends on the random generator state
+after the previous simulation. With `-thread>1`, each replication instead uses
+a random stream derived from the initial seed and the replication index; the
+first replication retains the historical initialization. Consequently, the
+average stochastic outputs can differ between sequential and parallel runs,
+even with the same initial seed and number of replications. Deterministic
+outputs are unaffected by this change in random streams.
+
+For a fixed initial seed, parallel runs use the same replication streams across
+thread counts greater than one. Although OpenMP may schedule them in a different
+order, results are aggregated in replication order. Thus, with the same build
+and numerical environment, changing from `-thread=2` to `-thread=10` is
+expected to give the same output. This does not imply identical results across
+different compilers or platforms. The default initial seed is 0; `-seed=diff`
+selects a varying seed and therefore does not offer the same reproducibility.
 
 GCC uses `-fopenmp` by default. Override `OPENMP_FLAGS` for another toolchain;
 Apple Clang requires an installed OpenMP runtime and appropriate compiler and
