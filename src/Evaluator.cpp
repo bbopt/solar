@@ -23,6 +23,21 @@
 /*-------------------------------------------------------------------------------*/
 #include "Evaluator.hpp"
 
+#ifdef _OPENMP
+namespace {
+struct ReplicationResult {
+  bool ok;
+  bool completed;
+  bool counted;
+  std::string error;
+  std::vector<double> outputs;
+  std::vector<double> intermediate_outputs;
+
+  ReplicationResult() : ok(false), completed(false), counted(false) {}
+};
+}
+#endif
+
 /*-----------------------------------------*/
 /*                destructor               */
 /*-----------------------------------------*/
@@ -187,7 +202,23 @@ bool Evaluator::eval_x ( int           x_index              ,
 			 bool        & simulation_completed ,
 			 bool        & cnt_eval             ,
 			 std::string & err_msg              ,
-			 bool          verbose                ) {
+			 bool          verbose              ,
+			 int           threads                ) {
+
+  if ( threads < 1 ) {
+    reset_outputs(1e20);
+    simulation_completed = cnt_eval = false;
+    err_msg = "Number of threads must be >= 1";
+    return false;
+  }
+#ifndef _OPENMP
+  if ( threads > 1 ) {
+    reset_outputs(1e20);
+    simulation_completed = cnt_eval = false;
+    err_msg = "Multiple threads require a build with OpenMP enabled";
+    return false;
+  }
+#endif
   
   if ( !_problem.is_stochastic() ) {
     if ( replications != 1.0 ) {
@@ -258,19 +289,82 @@ bool Evaluator::eval_x ( int           x_index              ,
   int    rep_cnt        = i_rep;
   double requested_prec = 1000.0;
   double P              = replications;
+
+#ifdef _OPENMP
+  // Parallel streams are opt-in: the legacy sequential seed sequence is unchanged.
+  const bool parallel_replications = replications > 1.0 && threads > 1;
+  // At most one replication per requested thread in each batch.
+  const int batch_size = std::min(i_rep, threads);
+  std::vector<ReplicationResult> batch;
+#endif
  
   /*----------------------------*/
   /*  main loop (replications)  */
   /*----------------------------*/
   for ( int r = 0 ; r < i_rep ; ++r ) {   
-    
-    if ( verbose )
-      _out << "\tRun #" << std::setw(3) << r+1 << " (seed=" << seed << ") ..." << std::flush;
+
+#ifdef _OPENMP
+    if ( parallel_replications && r % batch_size == 0 ) {
+      const int count = std::min(batch_size, i_rep - r);
+      batch = std::vector<ReplicationResult>(count);
+      #pragma omp parallel for schedule(static, 1) num_threads(count)
+      for ( int j = 0; j < count; ++j ) {
+        ReplicationResult & result = batch[j];
+        try {
+          std::ostringstream local_out;
+          Evaluator worker(_problem, local_out);
+          worker.set_x(_x[x_index]);
+          const int index = r + j;
+          result.ok = worker.eval_x(0, seed, fidelity, result.completed,
+                                    result.counted, result.error, false,
+                                    index == 0 ? -1 : index);
+          result.outputs.assign(worker._outputs, worker._outputs + nbo);
+          if ( worker._intermediate_outputs )
+            result.intermediate_outputs.assign(worker._intermediate_outputs,
+                                               worker._intermediate_outputs + 7);
+        }
+        catch ( const std::exception & e ) {
+          result.ok = false;
+          result.error = e.what();
+        }
+        catch ( ... ) {
+          result.ok = false;
+          result.error = "Error: simulation was interrupted for an unknown reason";
+        }
+      }
+    }
+#endif
+
+    if ( verbose ) {
+      _out << "\tRun #" << std::setw(3) << r+1 << " (seed=" << seed;
+#ifdef _OPENMP
+      if ( parallel_replications )
+        _out << ", stream=" << r;
+#endif
+      _out << ") ..." << std::flush;
+    }
 
     reset_outputs(1e20);
 
     // blackbox evaluation is here:
-    if ( !eval_x ( x_index, seed, fidelity, simc, cnt, err_msg, false ) ) {
+    bool eval_ok;
+#ifdef _OPENMP
+    if ( parallel_replications ) {
+      const ReplicationResult & result = batch[r % batch_size];
+      eval_ok = result.ok;
+      simc = result.completed;
+      cnt = result.counted;
+      err_msg = result.error;
+      if ( result.outputs.size() == static_cast<size_t>(nbo) )
+        std::copy(result.outputs.begin(), result.outputs.end(), _outputs);
+      if ( _intermediate_outputs && result.intermediate_outputs.size() == 7 )
+        std::copy(result.intermediate_outputs.begin(), result.intermediate_outputs.end(),
+                  _intermediate_outputs);
+    }
+    else
+#endif
+      eval_ok = eval_x ( x_index, seed, fidelity, simc, cnt, err_msg, false );
+    if ( !eval_ok ) {
       reset_outputs(1e20);
       delete [] output_matrix;
       delete [] means;
@@ -397,11 +491,16 @@ bool Evaluator::eval_x ( int           x_index              ,
       simulation_completed = false;
 
     // seed update:
-    {
+        {
+    #ifdef _OPENMP
+      if ( !parallel_replications )
+    #endif
+      {
       double seed_tmp = seed + 11.0 + RNG::rand()%298712;
       if ( seed_tmp > 1.0*INT_MAX )
 	seed_tmp = RNG::rand()%179841;
       seed = static_cast<int>(floor(seed_tmp));
+      }
     }
 
     if ( stop ) {
@@ -440,11 +539,15 @@ bool Evaluator::eval_x ( int           x_index              ,
 			 bool        & simulation_completed ,
 			 bool        & cnt_eval             ,
 			 std::string & err_msg              ,
-			 bool          verbose                ) {
+       bool          verbose              ,
+       int           replication_index    ) {
 
   reset_outputs(1e20);
   
-  RNG::set_seed(seed);
+  if ( replication_index < 0 )
+    RNG::set_seed(seed);
+  else
+    RNG::set_replication_seed(seed, static_cast<unsigned int>(replication_index));
   
   simulation_completed = cnt_eval = false;
 

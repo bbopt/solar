@@ -1,8 +1,13 @@
 EXE                = ../bin/solar
 COMPILATOR         = g++
-COMPILATOR_OPTIONS = -O3 -Wall -Wextra -pedantic -Wcast-align
+COMPILATOR_OPTIONS = -O3 -Wall -Wextra -pedantic -Wcast-align -std=c++11
 LIBS               = -lc -lm
 INCLUDE            = -I.
+OPENMP             ?= 0
+OPENMP_FLAGS       ?= -fopenmp
+ifeq ($(OPENMP),1)
+override COMPILATOR_OPTIONS += $(OPENMP_FLAGS)
+endif
 COMPILE            = $(COMPILATOR) $(COMPILATOR_OPTIONS) $(INCLUDE) -c
 OBJS               = main.o CentralReceiver.o Time_Manager.o Economics.o Global.o Turbine.o \
                      HeatExchanger.o Heliostat.o HeliostatField.o HtfCycle.o helpFunctions.o sampling.o Random_Pickup.o RNG.o \

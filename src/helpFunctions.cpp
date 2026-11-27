@@ -68,11 +68,12 @@ void display_problems ( std::ostream & out , const std::vector<Problem> & proble
 void display_usage ( std::ostream & out ) {
   out << std::endl
       << "Run SOLAR (basic)   : solar pb_id x.txt (add -v for verbose mode)"    << std::endl
-      << "Run SOLAR (advanced): solar pb_id x.txt -seed=S -fid=F -rep=R -v"     << std::endl
+      << "Run SOLAR (advanced): solar pb_id x.txt -seed=S -fid=F -rep=R -thread=T -v" << std::endl
       << " pb_id: Problem instance: integer in {1, 2, ..., 11}"                 << std::endl
       << "     S: Random seed     : integer >=0 or \"diff\"; Default=0"         << std::endl
       << "     F: Fidelity        : real in [0;1]; Default=1.0 (truth)"         << std::endl
-      << "     R: Replications    : integer >= 1 or real in ]0;1[; Default=1\n" << std::endl
+      << "     R: Replications    : integer >= 1 or real in ]0;1[; Default=1"   << std::endl
+      << "     T: Threads         : integer >= 1; Default=1\n"                   << std::endl
       << "Validation: solar -check (can take several minutes)"                  << std::endl
       << "Help(1)   : solar -h"                                                 << std::endl
       << "Help(2)   : solar -h pb_id"                                           << std::endl
@@ -97,7 +98,7 @@ void display_info ( std::ostream & out , const std::string & version ) {
 /*-----------------------------------------------------------*/
 void display_help ( std::ostream & out , const std::vector<Problem> & problems ) {
   out << std::endl
-      << "Run simulation: solar pb_id x.txt -seed=S -fid=F -rep=R -v (optional)\n\n"
+      << "Run simulation: solar pb_id x.txt -seed=S -fid=F -rep=R -thread=T -v (optional)\n\n"
       << " pb_id: Problem instance (see list of problems below)\n\n"
       << " x.txt: Point at which the simulator is evaluated\n"
       << "        Values separated with spaces\n"
@@ -124,6 +125,9 @@ void display_help ( std::ostream & out , const std::vector<Problem> & problems )
       << "          Each replication uses a different random seed dependent on the -seed option\n"
       << "          The mean value of stochastic outputs is displayed\n"
       << "          It is not possible to use R!=1 with deterministic instances\n"
+      << "\n     T: Maximum number of threads for fixed replications (default: 1)\n"
+      << "          T > 1 requires an OpenMP build; adaptive replications remain sequential\n"
+      << "          Parallel random streams differ from the sequential seed sequence\n"
       << "\nHelp for a problem: solar pb_id or solar -h pb_id" << std::endl << std::endl
       << "List of problems:" << std::endl << std::endl;
   display_problems       ( out , problems );

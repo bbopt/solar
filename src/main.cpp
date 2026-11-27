@@ -63,7 +63,8 @@ bool get_options ( int           argc         ,
  		   bool        & verbose      ,
 		   int         & seed         ,
 		   double      & fidelity     ,
-		   double      & replications   );
+       double      & replications ,
+       int         & threads        );
 
 /*------------------------------------------------------------------------------*/
 /*                                  main function                               */
@@ -82,7 +83,7 @@ int main ( int argc , char ** argv ) {
   /*---------------------------------------------------------------*/
   {
     // ./solar
-    if ( argc == 1 || argc > 7 ) {
+    if ( argc == 1 || argc > 8 ) {
       display_usage ( std::cout );
       return 1;
     }
@@ -138,13 +139,21 @@ int main ( int argc , char ** argv ) {
   std::string x_file;
   bool        verbose      = false;
   int         seed         = 0;
+  int         threads      = 1;
   double      fidelity     = 1.0;
   double      replications = 1.0;
 
-  if ( !get_options ( argc, argv, x_file, verbose, seed, fidelity, replications ) ) {
+  if ( !get_options ( argc, argv, x_file, verbose, seed, fidelity, replications, threads ) ) {
     display_usage ( std::cout );
     return 1;
   }
+
+#ifndef _OPENMP
+  if ( threads > 1 ) {
+    std::cerr << "Multiple threads require a build with OpenMP enabled (OPENMP=1)." << std::endl;
+    return 1;
+  }
+#endif
  
   // random seed:
   bool change_seed = false;
@@ -164,6 +173,7 @@ int main ( int argc , char ** argv ) {
       std::cout << replications << std::endl;
     else
       std::cout << "variable with parameter=" << replications << std::endl;
+    std::cout << "Threads     : " << threads << std::endl;
     std::cout << std::endl;
   }
    
@@ -211,7 +221,7 @@ int main ( int argc , char ** argv ) {
     }
    
     // evaluation(s):
-    if ( !evaluator.eval_x ( i, seed, fidelity, replications , simulation_completed, cnt_eval, err_msg, verbose ) ) {
+    if ( !evaluator.eval_x ( i, seed, fidelity, replications , simulation_completed, cnt_eval, err_msg, verbose, threads ) ) {
 
       error = true;
       
@@ -388,18 +398,21 @@ bool get_options ( int           argc      ,
  		   bool        & verbose   ,
 		   int         & seed      ,
 		   double      & fidelity  ,
-		   double      & replications ) {
+       double      & replications,
+       int         & threads      ) {
   
   verbose      = false;
   seed         = 0;
   fidelity     = 1.0;
   replications = 1.0;
+  threads      = 1;
 
   x_file.clear();
   
   bool bseed = false;
   bool bfid  = false;
   bool brep  = false;
+  bool bthread = false;
   bool chk   = false;
   
   std::string arg, sarg, sarg2;
@@ -480,6 +493,18 @@ bool get_options ( int           argc      ,
 	  }
 	}	
 	chk = true;
+      }
+
+      // number of threads:
+      // ------------------
+      if ( arg.substr(0,8) == "-THREAD=" ) {
+  if ( bthread )
+    return false;
+  bthread = true;
+  sarg2 = arg.substr(8);
+  if ( !string_to_int ( sarg2, threads ) || threads < 1 )
+    return false;
+  chk = true;
       }
     }
    

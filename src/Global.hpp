@@ -53,8 +53,8 @@ std::string toupper ( std::string );
 bool string_to_int    ( const std::string & s , int    & i );
 bool string_to_double ( const std::string & s , double & x );
 
-extern double Q_heat_hot;
-extern double Q_heat_cold;
+extern thread_local double Q_heat_hot;
+extern thread_local double Q_heat_cold;
 
 // coefficients for heliostat field prices
 extern double M_Kh, M_Kf, D_Kh, D_Kf, P_Kh, P_Kf, C_Kh, C_Kf, W_Kh, W_Kf, Ma_Kh, Ma_Kf, I_Kh, I_Kf;

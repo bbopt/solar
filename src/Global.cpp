@@ -171,8 +171,8 @@ bool string_to_double ( const std::string & s , double & x ) {
   // return true;
 }
 
-double Q_heat_hot = 0.;
-double Q_heat_cold = 0.;
+thread_local double Q_heat_hot = 0.;
+thread_local double Q_heat_cold = 0.;
 double A_h_ref = REFERENCE_HELIOSTAT_AREA;
 double A_f_ref = REFERENCE_FIELD_AREA;
 double C_M = BASE_COST_MIRROR_MODULES;

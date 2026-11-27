@@ -31,6 +31,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <climits>
+#include <stdint.h>
 
 // use of 'access' or '_access', and getpid() or _getpid():
 #ifdef _MSC_VER
@@ -49,8 +50,9 @@ class RNG {
 
 private:
   
-  static uint32_t x_def,y_def,z_def,_x,_y,_z;
-  static int _s;
+  static uint32_t x_def,y_def,z_def;
+  static thread_local uint32_t _x,_y,_z;
+  static thread_local int _s;
 
   // reset seed to its default value:
   static void reset_private_seed_to_default ( void ) {
@@ -63,6 +65,7 @@ public:
   
   static int  get_seed ( void ) { return static_cast<int>(_s); }
   static void set_seed ( int s );
+  static void set_replication_seed ( int s, unsigned int replication );
   static int  get_pid  ( void );
 
   static uint32_t rand ( void );

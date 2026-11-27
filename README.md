@@ -8,6 +8,35 @@ executable `solar` located in [$SOLAR_HOME/bin](bin).
 
 For Windows users, it is possible to directly use a binary [executable](./bin/solar_WINDOWS.exe).
 
+#### Optional parallel replications
+
+Build with an OpenMP-capable compiler, for example GCC on macOS:
+
+```sh
+make -C src OPENMP=1 COMPILATOR=g++-14
+```
+
+Enable parallel execution explicitly at runtime and choose the number of threads:
+
+```sh
+./bin/solar SOLAR2 tests/2_MINSURF_H1/x0.txt -seed=17 -fid=0.1 -rep=4 -thread=4
+```
+
+`-thread=T` requests up to `T` threads, where `T` is a positive integer. The
+default is `-thread=1`, which preserves sequential execution even in an OpenMP
+build. A value greater than one requires an OpenMP build. OpenMP is used only for
+a fixed integer number of replications greater than one; the adaptive stopping
+rule remains sequential. Parallel random
+streams are reproducible across thread counts, but differ from the historical
+sequential seed sequence after the first replication. Simulations already in a
+parallel batch may finish even if an earlier replication fails.
+
+GCC uses `-fopenmp` by default. Override `OPENMP_FLAGS` for another toolchain;
+Apple Clang requires an installed OpenMP runtime and appropriate compiler and
+linker flags. Switching build options automatically rebuilds the objects.
+Run `sh tests/test_openmp_replications.sh` after an OpenMP build to check
+reproducibility and the sequential fallback.
+
 ### Validation
 Your **SOLAR** installation must be validated. For this, type `./bin/solar -check`.
 This will execute several tests during 10 to 20 minutes.
@@ -19,17 +48,18 @@ Type `./bin/solar` and you will be guided with the following help:
 
 ```
 Run SOLAR (basic)   : solar pb_id x.txt (add -v for verbose mode)
-Run SOLAR (advanced): solar pb_id x.txt -seed=S -fid=F -rep=R -v
+Run SOLAR (advanced): solar pb_id x.txt -seed=S -fid=F -rep=R -thread=T -v
      S: Random seed: integer >=0 or "diff"; Default=0
      F: Fidelity: real in [0;1]; Default=1.0 (truth)
      R: Replications: integer >= 1 or real in ]0;1[ ; Default=1
+     T: Maximum threads for fixed replications: integer >= 1; Default=1
 
 Validation: solar -check (can take several minutes)
 Help(1)   : solar -h
 Help(2)   : solar -h pb_id
 Info      : solar -i
 ```
-To run a simulation, type `$SOLAR_HOME/bin/solar pb_id x.txt -seed=S -fid=F -rep=R -v (optional)`.
+To run a simulation, type `$SOLAR_HOME/bin/solar pb_id x.txt -seed=S -fid=F -rep=R -thread=T -v (optional)`.
 
 The different options are:
 
@@ -65,6 +95,11 @@ The different options are:
           Each replication uses a different random seed dependent on the -seed option
           The mean value of stochastic outputs is displayed
           It is not possible to use R>1 with deterministic instances
+
+     T: Maximum number of threads for fixed replications
+          Positive integer, default=1 (sequential)
+          Values greater than 1 require a build with OpenMP enabled
+          Adaptive replications remain sequential
 
 Help for a problem: solar pb_id or solar -h pb_id
 ```

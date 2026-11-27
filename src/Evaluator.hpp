@@ -60,7 +60,8 @@ private:
 		bool        & simulation_completed ,
 		bool        & cnt_eval             ,
 		std::string & err_msg              ,
-		bool          verbose                );
+    bool          verbose              ,
+    int           replication_index = -1 );
   
 public:
         
@@ -90,7 +91,8 @@ public:
 		bool        & simulation_completed ,
 		bool        & cnt_eval             ,
 		std::string & err_msg              ,
-		bool          verbose                );
+    bool          verbose              ,
+    int           threads = 1            );
 
   void display_outputs              ( void ) const;
   void display_intermediate_outputs ( void ) const;

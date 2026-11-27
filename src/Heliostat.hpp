@@ -38,11 +38,11 @@ class Heliostat {
   
 private:
   
-  static int _IDmax;
+  static thread_local int _IDmax;
   int        _ID;
 
-  static double _width;
-  static double _length;
+  static thread_local double _width;
+  static thread_local double _length;
 
   // Position of the pilar:
   double _x;
