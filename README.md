@@ -8,6 +8,26 @@ executable `solar` located in [$SOLAR_HOME/bin](bin).
 
 For Windows users, it is possible to directly use a binary [executable](./bin/solar_WINDOWS.exe).
 
+### Parallel version (MPI)
+A parallel version distributes the replications (option `-rep=R`) over MPI processes.
+It requires an MPI installation providing `mpicxx`. In [$SOLAR_HOME/src](src), type `make mpi`
+to generate the binary executable `solar_mpi` located in [$SOLAR_HOME/bin](bin)
+(`make all` builds both versions). Usage is the same as `solar`, launched with `mpirun`:
+
+```
+mpirun -np 4 $SOLAR_HOME/bin/solar_mpi pb_id x.txt -rep=R [-seed=S -fid=F -v]
+```
+
+- The outputs are identical to the ones of the serial version, for any number of processes.
+- Only process 0 displays outputs.
+- With one replication (the default), process 0 runs the regular serial version and the other processes do nothing.
+  The same is true for `-check`, `-h` and `-i`.
+- The seed of each replication depends on the state of the random number generator after the
+  previous replication. The parallel version predicts the seeds of the next replications from the
+  number of random draws of the last completed replication, and checks every prediction:
+  a replication run with a wrongly predicted seed is discarded and run again with the exact seed.
+  The first replication of each point is run alone (by process 0), to find out this number of draws.
+
 ### Validation
 Your **SOLAR** installation must be validated. For this, type `./bin/solar -check`.
 This will execute several tests during 10 to 20 minutes.

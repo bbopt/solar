@@ -27,6 +27,8 @@
 // Default values for the provided number seed:
 int RNG::_s = 0;
 
+uint64_t RNG::_nb_draws = 0;
+
 
 uint32_t RNG::x_def = 123456789;
 uint32_t RNG::y_def = 362436069;
@@ -52,19 +54,31 @@ void RNG::set_seed ( int s ) {
   RNG::reset_private_seed_to_default();
   for ( int i = 0 ; i < _s ; i++)
     RNG::rand();
+  _nb_draws = 0;
 }
 
 // http://madrabbit.org/~ray/code/xorshf96.c //period 2^96-1
 uint32_t RNG::rand ( void ) {
+  ++_nb_draws;
+  return RNG::next ( _x, _y, _z );
+}
+
+/*----------------------------------------------------------*/
+/*  RNG_Stream: p-th draw of the default stream (p>=1)      */
+/*----------------------------------------------------------*/
+uint32_t RNG_Stream::draw ( uint64_t p ) {
+
+  if ( p == 0 )
+    throw std::invalid_argument ( "RNG_Stream::draw(): position must be >= 1" );
+
+  // going backward: restart from the default state:
+  if ( p < _pos )
+    reset();
+
+  while ( _pos < p ) {
+    _last = RNG::next ( _x, _y, _z );
+    ++_pos;
+  }
   
-  uint32_t t;
-  _x ^= _x << 16;
-  _x ^= _x >> 5;
-  _x ^= _x << 1;
-  t = _x;
-  _x = _y;
-  _y = _z;
-  _z = t ^ _x ^ _y;
-  
-  return _z;
+  return _last;
 }

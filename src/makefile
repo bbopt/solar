@@ -9,8 +9,28 @@ OBJS               = main.o CentralReceiver.o Time_Manager.o Economics.o Global.
                      MoltenSalt.o Powerblock.o Powerplant.o Problem.o Scenario.o Sunray.o Sun.o ThermalStorage.o \
                      Clock.o Evaluator.o
 
+# MPI version (replications distributed over the processes): make mpi
+MPI_EXE            = ../bin/solar_mpi
+MPI_COMPILATOR     = mpicxx
+MPI_OBJDIR         = mpi_obj
+MPI_OBJS           = $(addprefix $(MPI_OBJDIR)/,$(OBJS))
+MPI_OPTIONS        = $(COMPILATOR_OPTIONS) -std=c++11 -DUSE_MPI
+
 $(EXE): $(OBJS)
 	$(COMPILATOR) -o $(EXE) $(OBJS) $(LIBS) $(COMPILATOR_OPTIONS)
+
+all: $(EXE) mpi
+
+mpi: $(MPI_EXE)
+
+$(MPI_EXE): $(MPI_OBJS)
+	$(MPI_COMPILATOR) -o $(MPI_EXE) $(MPI_OBJS) $(LIBS) $(MPI_OPTIONS)
+
+$(MPI_OBJDIR)/%.o: %.cpp $(wildcard *.hpp) | $(MPI_OBJDIR)
+	$(MPI_COMPILATOR) $(MPI_OPTIONS) $(INCLUDE) -c $< -o $@
+
+$(MPI_OBJDIR):
+	@mkdir -p $(MPI_OBJDIR)
 
 CentralReceiver.o: CentralReceiver.cpp CentralReceiver.hpp MoltenSalt.o Constants.hpp
 	$(COMPILE) CentralReceiver.cpp
@@ -87,11 +107,13 @@ Turbine.o: Turbine.cpp Turbine.hpp Constants.hpp Global.o
 clean:
 	@echo "   cleaning obj files"
 	@rm -f $(OBJS)
+	@rm -rf $(MPI_OBJDIR)
 
 del:
 	@echo "   cleaning trash files"
 	@rm -f core *~
 	@echo "   cleaning obj files"
 	@rm -f $(OBJS)
+	@rm -rf $(MPI_OBJDIR)
 	@echo "   cleaning exe file"
-	@rm -f $(EXE)
+	@rm -f $(EXE) $(MPI_EXE)

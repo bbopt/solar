@@ -178,6 +178,226 @@ bool Evaluator::compute_mean_var ( std::vector<double> & output       ,
 }
 
 /*------------------------------------------------------------*/
+/*       seed update between two consecutive replications     */
+/*------------------------------------------------------------*/
+/*  The seed of replication r+1 depends on the RNG state      */
+/*  after replication r: after RNG::set_seed(seed), the       */
+/*  simulation consumes nb_draws numbers, then one (or two)   */
+/*  more draws give the next seed. These draws are the        */
+/*  (seed+nb_draws+1)-th (and (seed+nb_draws+2)-th) numbers   */
+/*  of the default RNG stream.                                */
+/*------------------------------------------------------------*/
+
+// serial version: uses the current state of the global RNG:
+int Evaluator::next_seed ( int seed ) {
+  double seed_tmp = seed + 11.0 + RNG::rand()%298712;
+  if ( seed_tmp > 1.0*INT_MAX )
+    seed_tmp = RNG::rand()%179841;
+  return static_cast<int>(floor(seed_tmp));
+}
+
+// version computed from the default stream without touching the global RNG:
+int Evaluator::next_seed ( int           seed       ,
+			   uint64_t      nb_draws   ,
+			   RNG_Stream  & stream     ,
+			   int         & nb_seed_draws ) {
+  uint64_t pos = static_cast<uint64_t>(seed) + nb_draws;
+  double seed_tmp = seed + 11.0 + stream.draw(pos+1)%298712;
+  nb_seed_draws = 1;
+  if ( seed_tmp > 1.0*INT_MAX ) {
+    seed_tmp = stream.draw(pos+2)%179841;
+    nb_seed_draws = 2;
+  }
+  return static_cast<int>(floor(seed_tmp));
+}
+
+/*------------------------------------------------------------*/
+/*    set the global RNG in the state it would have after     */
+/*    a serial replication with a given seed                  */
+/*------------------------------------------------------------*/
+void Evaluator::restore_RNG_state ( int seed, uint64_t nb_draws ) {
+  RNG::set_seed ( seed );
+  for ( uint64_t i = 0 ; i < nb_draws ; ++i )
+    RNG::rand();
+}
+
+/*------------------------------------------------------------*/
+/*       run one replication and store its results            */
+/*------------------------------------------------------------*/
+void Evaluator::run_replication ( int                  x_index  ,
+				  int                  seed     ,
+				  double               fidelity ,
+				  Replication_Result & res        ) {
+
+  res.seed     = seed;
+  res.simc     = false;
+  res.cnt      = false;
+  res.err_msg.clear();
+
+  res.status   = eval_x ( x_index, seed, fidelity, res.simc, res.cnt, res.err_msg, false );
+  res.nb_draws = RNG::get_nb_draws();
+
+  int nbo = _problem.get_nb_outputs();
+  res.outputs.assign ( _outputs, _outputs + nbo );
+  res.inter.clear();
+  if ( _intermediate_outputs )
+    res.inter.assign ( _intermediate_outputs, _intermediate_outputs + NB_INTERMEDIATE_OUTPUTS );
+}
+
+/*------------------------------------------------------------*/
+/*   process the result of replication r (in order):          */
+/*   update means/variances, apply the stop rule, displays    */
+/*------------------------------------------------------------*/
+/*   returns REP_CONTINUE, REP_STOP, or REP_FAIL              */
+/*------------------------------------------------------------*/
+int Evaluator::process_replication ( int                        r                    ,
+				     double                     replications         ,
+				     const Replication_Result & res                  ,
+				     Replication_Stats        & st                   ,
+				     bool                     & simulation_completed ,
+				     bool                     & cnt_eval             ,
+				     std::string              & err_msg              ,
+				     bool                       verbose                ) {
+
+  if ( verbose )
+    _out << "\tRun #" << std::setw(3) << r+1 << " (seed=" << res.seed << ") ..." << std::flush;
+
+  int nbo = _problem.get_nb_outputs();
+
+  // set the outputs of the replication:
+  reset_outputs(1e20);
+  for ( int o = 0 ; o < nbo ; ++o )
+    _outputs[o] = res.outputs[o];
+  if ( _intermediate_outputs && !res.inter.empty() )
+    for ( int o = 0 ; o < NB_INTERMEDIATE_OUTPUTS ; ++o )
+      _intermediate_outputs[o] = res.inter[o];
+
+  err_msg = res.err_msg;
+
+  // blackbox evaluation has failed:
+  if ( !res.status ) {
+    reset_outputs(1e20);
+    if ( verbose )
+      _out << " Fail\n";
+    if ( res.cnt )
+      cnt_eval = true;
+    if ( !res.simc )
+      simulation_completed = false;
+    return REP_FAIL;
+  }
+
+  if ( verbose ) {
+    if ( !err_msg.empty() )
+      _out << " [warning: " << err_msg << "] ";
+    _out << "... outputs: ";
+    display_outputs();
+  }
+
+  bool stop = (r>0);
+
+  if ( replications > 1 )
+    stop = false;
+
+  double requested_prec = 1000.0;
+  double P              = replications;
+
+  // compute means and variances (loop on the outputs):
+  for ( int o = 0; o < nbo; ++o ) {
+
+    st.output_matrix[o].push_back(_outputs[o]);
+
+    if ( r == 0 ) {
+
+      for ( int oo = 0; oo < nbo; ++oo ) {
+	st.means    [oo] = _outputs[oo];
+	st.vars     [oo] = 1e20;
+	st.delta_abs[oo] = 0.0;
+	if ( _problem.is_stochastic(oo) ) {
+	  if ( _outputs[oo] != 0.0 ) {
+	    st.delta_abs[oo] = fabs(_outputs[oo]) / requested_prec;
+	  }
+	  else
+	    st.delta_abs[oo] = 1.0 / requested_prec;
+	}
+      }
+    }
+
+    else {
+
+      if  ( !compute_mean_var ( st.output_matrix[o], o, st.M[o], st.means[o], st.vars[o] ) ) {
+
+	if ( verbose )
+	  _out << " Fail\n";
+
+	reset_outputs(1e20);
+
+	std::ostringstream err;
+	err << "problem with the computation of mean and coeff. of variation for output #" << o;
+	err_msg = err.str();
+
+	return REP_FAIL;
+      }
+    }
+
+    if ( verbose && _problem.is_stochastic(o) )
+      _out << "\t m" << o << "=" << st.means[o];
+
+    // dynamic number of replications (dynamic stop rule):
+    // ---------------------------------------------------
+    if ( replications < 1.0 && r > 0 && _problem.is_stochastic(o) ) {
+
+      // Review on Monte Carlo Simulation Stopping Rules: How Many Samples Are Really Enough?
+      // DOI: 10.11128/sne.32.on.10591
+
+      // rule1: Chebyshev inequality stopping Rule: disabled
+      // rule2: Gauss-distribution stopping Rule
+
+      // double rule1 = 1e20;
+      double rule2 = 1e20;
+
+      // if ( st.M[o] > 0 )
+      //   rule1 = (1.0-P)-st.vars[o]/(st.M[o]*pow(st.delta_abs[o],2.0));
+      if ( st.vars[o] > 0.0 )
+	rule2 = (1.0-P)-2*compute_Phi ( -(sqrt(1.0*st.M[o])*st.delta_abs[o])/(sqrt(st.vars[o])) );
+
+      // if ( rule1 < 0.0 || rule2 < 0.0 )
+      if ( rule2 < 0.0 )
+	stop = false;
+
+      // display progress:
+      if ( verbose ) {
+	_out << " [Gauss-distr. rule: " << rule2 << " --> ";
+	if ( stop )
+	  _out << "yes(" << st.cnt_stop+1 << "/" << Replication_Stats::max_cnt_stop << ")";
+	else
+	  _out << "no";
+	_out << "]";
+      }
+    }
+  } // end of loop on the outputs
+
+  if ( verbose )
+    _out << std::endl;
+
+  err_msg.clear();
+
+  if ( res.cnt )
+    cnt_eval = true;
+  if ( !res.simc )
+    simulation_completed = false;
+
+  if ( stop ) {
+    ++st.cnt_stop;
+    if ( st.cnt_stop >= Replication_Stats::max_cnt_stop )
+      return REP_STOP;
+  }
+  else
+    st.cnt_stop = 0;
+
+  return REP_CONTINUE;
+}
+
+/*------------------------------------------------------------*/
 /*  multiple evaluations (replications with different seeds)  */
 /*------------------------------------------------------------*/
 bool Evaluator::eval_x ( int           x_index              ,
@@ -188,7 +408,7 @@ bool Evaluator::eval_x ( int           x_index              ,
 			 bool        & cnt_eval             ,
 			 std::string & err_msg              ,
 			 bool          verbose                ) {
-  
+
   if ( !_problem.is_stochastic() ) {
     if ( replications != 1.0 ) {
       err_msg = "Number or replications != 1 for a deterministic instance";
@@ -199,15 +419,15 @@ bool Evaluator::eval_x ( int           x_index              ,
       return false;
     }
   }
-  
+
   if ( replications == 1.0 )
     return eval_x ( x_index, seed, fidelity, simulation_completed, cnt_eval, err_msg, verbose );
-  
+
   reset_outputs(1e20);
   cnt_eval = simulation_completed = false;
 
   int i_rep = 50000; // max. number of replications with dynamic stop rule
-  
+
   if ( is_int(replications) ) {
     i_rep = myround(replications);
     if ( i_rep <= 1 ) {
@@ -226,7 +446,7 @@ bool Evaluator::eval_x ( int           x_index              ,
     err_msg = "Evaluator::eval_x(): Bad input index";
     return false;
   }
-  
+
   if ( verbose ) {
     _out << std::endl
 	 << "Begin simulation of " << _problem.get_pb_id() << " for ";
@@ -244,192 +464,263 @@ bool Evaluator::eval_x ( int           x_index              ,
   }
 
   simulation_completed = true;
-  bool simc, cnt, stop;
-  int  nbo          = _problem.get_nb_outputs();
-  int  cnt_stop     = 0;
-  int  max_cnt_stop = 5;
-  
-  std::vector<double> * output_matrix = new std::vector<double>[nbo];
-  double              * means         = new double[nbo];
-  double              * vars          = new double[nbo];
-  double              * delta_abs     = new double[nbo];
-  int                 * M             = new int   [nbo]; 
 
-  int    rep_cnt        = i_rep;
-  double requested_prec = 1000.0;
-  double P              = replications;
- 
-  /*----------------------------*/
-  /*  main loop (replications)  */
-  /*----------------------------*/
-  for ( int r = 0 ; r < i_rep ; ++r ) {   
-    
-    if ( verbose )
-      _out << "\tRun #" << std::setw(3) << r+1 << " (seed=" << seed << ") ..." << std::flush;
+  Replication_Stats st ( _problem.get_nb_outputs() );
 
-    reset_outputs(1e20);
+  int rep_cnt = i_rep;
+  int ret;
 
-    // blackbox evaluation is here:
-    if ( !eval_x ( x_index, seed, fidelity, simc, cnt, err_msg, false ) ) {
-      reset_outputs(1e20);
-      delete [] output_matrix;
-      delete [] means;
-      delete [] vars;
-      delete [] delta_abs;
-      delete [] M;
-      if ( verbose )
-	_out << " Fail\n";
-      if ( cnt )
-	cnt_eval = true;
-      if ( !simc )
-	simulation_completed = false;
-      return false;
-    }   
+#ifdef USE_MPI
+  if ( _use_mpi && mpi_size() > 1 )
+    ret = replications_parallel ( x_index, seed, fidelity, replications, i_rep, st, rep_cnt,
+				  simulation_completed, cnt_eval, err_msg, verbose );
+  else
+#endif
+  {
+    ret = REP_CONTINUE;
 
-    if ( verbose ) {
-      if ( !err_msg.empty() )
-	_out << " [warning: " << err_msg << "] ";
-      _out << "... outputs: ";
-      display_outputs();
-    }
+    /*----------------------------*/
+    /*  main loop (replications)  */
+    /*----------------------------*/
+    for ( int r = 0 ; r < i_rep ; ++r ) {
 
-    stop = (r>0);
+      Replication_Result res;
+      run_replication ( x_index, seed, fidelity, res );
 
-    if ( replications > 1 )
-      stop = false;
-    
-    // compute means and variances (loop on the outputs):
-    for ( int o = 0; o < nbo; ++o ) {
-      
-      output_matrix[o].push_back(_outputs[o]);
+      ret = process_replication ( r, replications, res, st, simulation_completed, cnt_eval, err_msg, verbose );
 
-      if ( r == 0 ) {
+      if ( ret == REP_FAIL )
+	break;
 
-	for ( int oo = 0; oo < nbo; ++oo ) {
-	  means    [oo] = _outputs[oo];
-	  vars     [oo] = 1e20;  
-	  delta_abs[oo] = 0.0;
-	  if ( _problem.is_stochastic(oo) ) {
-	    if ( _outputs[oo] != 0.0 ) {
-	      delta_abs[oo] = fabs(_outputs[oo]) / requested_prec;
-	    }
-	    else
-	      delta_abs[oo] = 1.0 / requested_prec;
-	  }
-	}
-      }
+      // seed update:
+      seed = next_seed ( seed );
 
-      else {
-
-	if  ( !compute_mean_var ( output_matrix[o], o, M[o], means[o], vars[o] ) ) {
-
-	  if ( verbose )
-	    _out << " Fail\n";
-	
-	  reset_outputs(1e20);
-	  delete [] output_matrix;
-	  delete [] means;
-	  delete [] vars;
-	  delete [] delta_abs;
-	  delete [] M;
-
-	  std::ostringstream err;
-	  err << "problem with the computation of mean and coeff. of variation for output #" << o;
-	  err_msg = err.str();
-	  
-	  return false;	
-	}
-      }
-	
-      if ( verbose && _problem.is_stochastic(o) )
-	_out << "\t m" << o << "=" << means[o];
-
-      // dynamic number of replications (dynamic stop rule):
-      // ---------------------------------------------------
-      if ( replications < 1.0 && r > 0 && _problem.is_stochastic(o) ) {
-
-	// Review on Monte Carlo Simulation Stopping Rules: How Many Samples Are Really Enough?
-	// DOI: 10.11128/sne.32.on.10591
-	
-	// rule1: Chebyshev inequality stopping Rule: disabled
-	// rule2: Gauss-distribution stopping Rule
-	
-	// double rule1 = 1e20;
-	double rule2 = 1e20;
-	
-	// if ( M[o] > 0 )
-	//   rule1 = (1.0-P)-vars[o]/(M[o]*pow(delta_abs[o],2.0));
-	if ( vars[o] > 0.0 )
-	  rule2 = (1.0-P)-2*compute_Phi ( -(sqrt(1.0*M[o])*delta_abs[o])/(sqrt(vars[o])) );
-	
-	// if ( rule1 < 0.0 || rule2 < 0.0 )
-	if ( rule2 < 0.0 )
-	  stop = false;
-
-	// display progress:
-	if ( verbose ) {
-	  _out << " [Gauss-distr. rule: " << rule2 << " --> ";
-	  if ( stop )
-	    _out << "yes(" << cnt_stop+1 << "/" << max_cnt_stop << ")";
-	  else
-	    _out << "no";
-	  _out << "]";
-	}
-
-	// debug:
-	// std::cout << "\nReplication=" << r << " O=" << o << ": "
-	//    	  << "M=" << M[o] << " mean=" << means[o] << " var=" << vars[o]
-	// 	  << " R1=" << rule1
-	//  	  << " R2=" << rule2
-	//  	  << " stop=" << stop << " cnt_stop=" << cnt_stop+1
-	//   	  << std::endl;
-      }
-    } // end of loop on the outputs
-
-    if ( verbose )
-      _out << std::endl;
-  					  
-    err_msg.clear();
-    
-    if ( cnt )
-      cnt_eval = true;
-    if ( !simc )
-      simulation_completed = false;
-
-    // seed update:
-    {
-      double seed_tmp = seed + 11.0 + RNG::rand()%298712;
-      if ( seed_tmp > 1.0*INT_MAX )
-	seed_tmp = RNG::rand()%179841;
-      seed = static_cast<int>(floor(seed_tmp));
-    }
-
-    if ( stop ) {
-      ++cnt_stop;
-      if ( cnt_stop >= max_cnt_stop ) {
+      if ( ret == REP_STOP ) {
 	rep_cnt = r+1;
 	break;
       }
-    }
-    else
-      cnt_stop = 0;
-    
-  } // end of main loop
+    } // end of main loop
+  }
+
+  if ( ret == REP_FAIL )
+    return false;
 
   if ( verbose )
     _out << "... done (" << rep_cnt << " replications)" << std::endl;
-  
-  for ( int o = 0; o < nbo; ++o )
-    _outputs[o] = means[o];
-  
-  delete [] output_matrix;
-  delete [] means;
-  delete [] vars;
-  delete [] delta_abs;
-  delete [] M;
-  
+
+  for ( int o = 0; o < _problem.get_nb_outputs(); ++o )
+    _outputs[o] = st.means[o];
+
   return true;
 }
+
+#ifdef USE_MPI
+
+/*------------------------------------------------------------*/
+/*                     MPI helper functions                   */
+/*------------------------------------------------------------*/
+int Evaluator::mpi_size ( void ) {
+  int flag = 0;
+  MPI_Initialized ( &flag );
+  if ( !flag )
+    return 1;
+  MPI_Finalized ( &flag );
+  if ( flag )
+    return 1;
+  int size = 1;
+  MPI_Comm_size ( MPI_COMM_WORLD, &size );
+  return size;
+}
+
+namespace {
+
+  template <class T> void pack ( std::vector<char> & buf, const T & v ) {
+    const char * p = reinterpret_cast<const char *>(&v);
+    buf.insert ( buf.end(), p, p + sizeof(T) );
+  }
+
+  template <class T> void unpack ( const char *& p, T & v ) {
+    std::memcpy ( &v, p, sizeof(T) );
+    p += sizeof(T);
+  }
+
+  void pack_result ( std::vector<char> & buf, const Replication_Result & res ) {
+    pack ( buf, res.seed );
+    pack ( buf, static_cast<int>(res.status) );
+    pack ( buf, static_cast<int>(res.simc  ) );
+    pack ( buf, static_cast<int>(res.cnt   ) );
+    pack ( buf, res.nb_draws );
+    pack ( buf, static_cast<int>(res.outputs.size()) );
+    for ( size_t i = 0 ; i < res.outputs.size() ; ++i )
+      pack ( buf, res.outputs[i] );
+    pack ( buf, static_cast<int>(res.inter.size()) );
+    for ( size_t i = 0 ; i < res.inter.size() ; ++i )
+      pack ( buf, res.inter[i] );
+    pack ( buf, static_cast<int>(res.err_msg.size()) );
+    buf.insert ( buf.end(), res.err_msg.begin(), res.err_msg.end() );
+  }
+
+  void unpack_result ( const char * p, Replication_Result & res ) {
+    int i, n;
+    unpack ( p, res.seed );
+    unpack ( p, i ); res.status = (i != 0);
+    unpack ( p, i ); res.simc   = (i != 0);
+    unpack ( p, i ); res.cnt    = (i != 0);
+    unpack ( p, res.nb_draws );
+    unpack ( p, n ); res.outputs.resize(n);
+    for ( i = 0 ; i < n ; ++i )
+      unpack ( p, res.outputs[i] );
+    unpack ( p, n ); res.inter.resize(n);
+    for ( i = 0 ; i < n ; ++i )
+      unpack ( p, res.inter[i] );
+    unpack ( p, n );
+    res.err_msg.assign ( p, n );
+  }
+}
+
+/*------------------------------------------------------------*/
+/*             replications distributed with MPI              */
+/*------------------------------------------------------------*/
+/*                                                            */
+/*  The seed of replication r+1 depends on the number of      */
+/*  random draws done by replication r (nb_draws). This       */
+/*  number is not known before replication r is completed,    */
+/*  but it is usually the same for all replications of a      */
+/*  given point. The replications are then done in batches    */
+/*  of (at most) nb_procs replications:                       */
+/*                                                            */
+/*  1. the seed of the first replication of the batch is      */
+/*     exact; the seeds of the following ones are predicted   */
+/*     with the last observed nb_draws;                       */
+/*  2. replication r+j is done by process j;                  */
+/*  3. all results are shared between all processes, and      */
+/*     each process processes them in order exactly like the  */
+/*     serial version; a result is accepted only if its seed  */
+/*     is equal to the exact seed computed from the actual    */
+/*     nb_draws of the previous replication. Otherwise the    */
+/*     rest of the batch is discarded and a new batch starts  */
+/*     with the exact seed.                                   */
+/*                                                            */
+/*  The first batch contains one replication (nb_draws is     */
+/*  unknown). The results, and the final state of the global  */
+/*  RNG, are identical to the serial version.                 */
+/*  All processes take part, in the same order, so the MPI    */
+/*  collective operations match.                              */
+/*------------------------------------------------------------*/
+int Evaluator::replications_parallel ( int                 x_index              ,
+				       int                 seed                 ,
+				       double              fidelity             ,
+				       double              replications         ,
+				       int                 i_rep                ,
+				       Replication_Stats & st                   ,
+				       int               & rep_cnt              ,
+				       bool              & simulation_completed ,
+				       bool              & cnt_eval             ,
+				       std::string       & err_msg              ,
+				       bool                verbose                ) {
+
+  int rank, nb_procs;
+  MPI_Comm_rank ( MPI_COMM_WORLD, &rank     );
+  MPI_Comm_size ( MPI_COMM_WORLD, &nb_procs );
+
+  RNG_Stream stream;
+
+  int      r        = 0;     // index of the next replication to process
+  int      seed_r   = seed;  // exact seed of replication r
+  uint64_t k_est    = 0;     // estimated number of draws per replication
+  bool     k_known  = false;
+  int      nb_seed_draws;
+
+  std::vector<int>                seeds, seed_draws;
+  std::vector<Replication_Result> results;
+  std::vector<int>                sizes(nb_procs), displs(nb_procs);
+  std::vector<char>               sendbuf, recvbuf;
+
+  while ( r < i_rep ) {
+
+    // batch size:
+    int B = k_known ? std::min ( nb_procs, i_rep - r ) : 1;
+
+    // predicted seeds:
+    // (seed_draws[j]: number of draws used to obtain seeds[j] from seeds[j-1])
+    seeds.resize(B);
+    seed_draws.resize(B);
+    seeds[0]      = seed_r;
+    seed_draws[0] = 0;
+    for ( int j = 1 ; j < B ; ++j )
+      seeds[j] = next_seed ( seeds[j-1], k_est, stream, seed_draws[j] );
+
+    // replication done by this process:
+    sendbuf.clear();
+    if ( rank < B ) {
+      Replication_Result res;
+      run_replication ( x_index, seeds[rank], fidelity, res );
+      pack_result ( sendbuf, res );
+    }
+
+    // share all results:
+    int my_size = static_cast<int>(sendbuf.size());
+    MPI_Allgather ( &my_size, 1, MPI_INT, &sizes[0], 1, MPI_INT, MPI_COMM_WORLD );
+    int total = 0;
+    for ( int p = 0 ; p < nb_procs ; ++p ) {
+      displs[p] = total;
+      total    += sizes[p];
+    }
+    recvbuf.resize ( std::max(total,1) );
+    MPI_Allgatherv ( sendbuf.empty() ? NULL : &sendbuf[0], my_size, MPI_CHAR,
+		     &recvbuf[0], &sizes[0], &displs[0], MPI_CHAR, MPI_COMM_WORLD );
+
+    results.resize(B);
+    for ( int j = 0 ; j < B ; ++j )
+      unpack_result ( &recvbuf[displs[j]], results[j] );
+
+    // process the results in order:
+    for ( int j = 0 ; j < B ; ++j ) {
+
+      const Replication_Result & res = results[j];
+
+      int ret = process_replication ( r, replications, res, st, simulation_completed, cnt_eval, err_msg, verbose );
+
+      if ( ret == REP_FAIL ) {
+	// serial state: no seed update after a failure:
+	restore_RNG_state ( res.seed, res.nb_draws );
+	return REP_FAIL;
+      }
+
+      // exact seed of the next replication:
+      int next;
+      if ( j+1 < B && res.nb_draws == k_est ) {
+	// the prediction was based on the right number of draws:
+	next          = seeds     [j+1];
+	nb_seed_draws = seed_draws[j+1];
+      }
+      else
+	next = next_seed ( res.seed, res.nb_draws, stream, nb_seed_draws );
+
+      ++r;
+
+      if ( ret == REP_STOP || r == i_rep ) {
+	// serial state: the seed update has been done after the last replication:
+	restore_RNG_state ( res.seed, res.nb_draws + nb_seed_draws );
+	if ( ret == REP_STOP )
+	  rep_cnt = r;
+	return ret;
+      }
+
+      k_est   = res.nb_draws;
+      k_known = true;
+      seed_r  = next;
+
+      // the next result was computed with a wrong seed: discard the rest of the batch:
+      if ( j+1 < B && seeds[j+1] != next )
+	break;
+    }
+  }
+
+  return REP_CONTINUE;
+}
+
+#endif
 
 /*---------------------------------------------*/
 /*   one evaluation (interface to simulator)   */
@@ -514,8 +805,8 @@ void Evaluator::reset_outputs ( double v ) {
     _intermediate_outputs = NULL;
   }
   if ( _problem.get_pb_id() == "MINCOST_UNCONSTRAINED" ) {
-    _intermediate_outputs = new double[7];
-    for ( i = 0; i < 7; ++i )
+    _intermediate_outputs = new double[NB_INTERMEDIATE_OUTPUTS];
+    for ( i = 0; i < NB_INTERMEDIATE_OUTPUTS; ++i )
       _intermediate_outputs[i] = v;
   }
 }
