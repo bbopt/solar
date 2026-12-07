@@ -38,8 +38,8 @@
 #include <stdint.h>
 #include "RNG.hpp"
 
-#ifdef USE_MPI
-#include <mpi.h>
+#ifdef _OPENMP
+#include <omp.h>
 #endif
 
 // result of one replication:
@@ -89,7 +89,7 @@ private:
   double                * _outputs;
   double                * _intermediate_outputs;
   std::ostream          & _out;
-  bool                    _use_mpi; // replications distributed with MPI (if compiled with USE_MPI)
+  int                     _nb_threads; // replications distributed over threads (OpenMP)
   
   void display_x     ( int x_index ) const;
   void delete_x      ( void );
@@ -129,9 +129,7 @@ private:
 			    std::string              & err_msg              ,
 			    bool                       verbose                );
 
-#ifdef USE_MPI
-  static int mpi_size ( void );
-  
+#ifdef _OPENMP
   int replications_parallel ( int                 x_index              ,
 			      int                 seed                 ,
 			      double              fidelity             ,
@@ -152,7 +150,7 @@ public:
     _outputs              ( new double[pb.get_nb_outputs()] ) ,
     _intermediate_outputs ( NULL                            ) ,
     _out                  ( out                             ) ,
-    _use_mpi              ( false                           )   { reset_outputs(1e20); }
+    _nb_threads           ( 1                               )   { reset_outputs(1e20); }
 
   ~Evaluator ( void );
 
@@ -166,10 +164,9 @@ public:
 
   bool has_intermediate_outputs ( void ) const { return _intermediate_outputs; }
 
-  // distribute the replications over the MPI processes
-  // (all processes must then call eval_x() with the same arguments;
-  // has no effect if the code is not compiled with USE_MPI):
-  void set_use_mpi ( bool b ) { _use_mpi = b; }
+  // distribute the replications over nb_threads OpenMP threads
+  // (default: 1; has no effect if the code is not compiled with OpenMP):
+  void set_nb_threads ( int nb_threads ) { _nb_threads = (nb_threads < 1) ? 1 : nb_threads; }
   
   // multiple evaluations:
   bool eval_x ( int           x_index              ,

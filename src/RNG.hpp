@@ -46,6 +46,7 @@ typedef unsigned int uint32_t;
 #endif
 
 #include <stdint.h>
+#include "ThreadLocal.hpp"
 
 class RNG {
 
@@ -53,11 +54,13 @@ class RNG {
 
 private:
   
-  static uint32_t x_def,y_def,z_def,_x,_y,_z;
-  static int _s;
+  // default state (shared) and current state (one per thread with OpenMP):
+  static uint32_t x_def,y_def,z_def;
+  static SOLAR_THREAD_LOCAL uint32_t _x,_y,_z;
+  static SOLAR_THREAD_LOCAL int _s;
 
   // number of draws since the last call to set_seed():
-  static uint64_t _nb_draws;
+  static SOLAR_THREAD_LOCAL uint64_t _nb_draws;
 
   // one step of the xorshf96 generator:
   static uint32_t next ( uint32_t & x, uint32_t & y, uint32_t & z ) {

@@ -9,28 +9,29 @@ OBJS               = main.o CentralReceiver.o Time_Manager.o Economics.o Global.
                      MoltenSalt.o Powerblock.o Powerplant.o Problem.o Scenario.o Sunray.o Sun.o ThermalStorage.o \
                      Clock.o Evaluator.o
 
-# MPI version (replications distributed over the processes): make mpi
-MPI_EXE            = ../bin/solar_mpi
-MPI_COMPILATOR     = mpicxx
-MPI_OBJDIR         = mpi_obj
-MPI_OBJS           = $(addprefix $(MPI_OBJDIR)/,$(OBJS))
-MPI_OPTIONS        = $(COMPILATOR_OPTIONS) -std=c++11 -DUSE_MPI
+# OpenMP version (replications distributed over threads): make omp
+# (on macOS, Apple clang has no OpenMP: use e.g. make omp OMP_COMPILATOR=g++-14)
+OMP_EXE            = ../bin/solar_omp
+OMP_COMPILATOR     = $(COMPILATOR)
+OMP_OBJDIR         = omp_obj
+OMP_OBJS           = $(addprefix $(OMP_OBJDIR)/,$(OBJS))
+OMP_OPTIONS        = $(COMPILATOR_OPTIONS) -std=c++11 -fopenmp
 
 $(EXE): $(OBJS)
 	$(COMPILATOR) -o $(EXE) $(OBJS) $(LIBS) $(COMPILATOR_OPTIONS)
 
-all: $(EXE) mpi
+all: $(EXE) omp
 
-mpi: $(MPI_EXE)
+omp: $(OMP_EXE)
 
-$(MPI_EXE): $(MPI_OBJS)
-	$(MPI_COMPILATOR) -o $(MPI_EXE) $(MPI_OBJS) $(LIBS) $(MPI_OPTIONS)
+$(OMP_EXE): $(OMP_OBJS)
+	$(OMP_COMPILATOR) -o $(OMP_EXE) $(OMP_OBJS) $(LIBS) $(OMP_OPTIONS)
 
-$(MPI_OBJDIR)/%.o: %.cpp $(wildcard *.hpp) | $(MPI_OBJDIR)
-	$(MPI_COMPILATOR) $(MPI_OPTIONS) $(INCLUDE) -c $< -o $@
+$(OMP_OBJDIR)/%.o: %.cpp $(wildcard *.hpp) | $(OMP_OBJDIR)
+	$(OMP_COMPILATOR) $(OMP_OPTIONS) $(INCLUDE) -c $< -o $@
 
-$(MPI_OBJDIR):
-	@mkdir -p $(MPI_OBJDIR)
+$(OMP_OBJDIR):
+	@mkdir -p $(OMP_OBJDIR)
 
 CentralReceiver.o: CentralReceiver.cpp CentralReceiver.hpp MoltenSalt.o Constants.hpp
 	$(COMPILE) CentralReceiver.cpp
@@ -107,13 +108,13 @@ Turbine.o: Turbine.cpp Turbine.hpp Constants.hpp Global.o
 clean:
 	@echo "   cleaning obj files"
 	@rm -f $(OBJS)
-	@rm -rf $(MPI_OBJDIR)
+	@rm -rf $(OMP_OBJDIR)
 
 del:
 	@echo "   cleaning trash files"
 	@rm -f core *~
 	@echo "   cleaning obj files"
 	@rm -f $(OBJS)
-	@rm -rf $(MPI_OBJDIR)
+	@rm -rf $(OMP_OBJDIR)
 	@echo "   cleaning exe file"
-	@rm -f $(EXE) $(MPI_EXE)
+	@rm -f $(EXE) $(OMP_EXE)

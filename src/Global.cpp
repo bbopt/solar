@@ -171,8 +171,8 @@ bool string_to_double ( const std::string & s , double & x ) {
   // return true;
 }
 
-double Q_heat_hot = 0.;
-double Q_heat_cold = 0.;
+SOLAR_THREAD_LOCAL double Q_heat_hot = 0.;
+SOLAR_THREAD_LOCAL double Q_heat_cold = 0.;
 double A_h_ref = REFERENCE_HELIOSTAT_AREA;
 double A_f_ref = REFERENCE_FIELD_AREA;
 double C_M = BASE_COST_MIRROR_MODULES;
@@ -271,7 +271,7 @@ double A4_e = -4.522126353628195e6;
 double B4_e = -5.198744177935268e3;
 double C4_e = 1.06667544357578;
 double D4_e = -7.3315284072605e-5;
-double a_e = 0.0, b_e = 0.0, c_e = 0.0, d_e = 0.0;
+SOLAR_THREAD_LOCAL double a_e = 0.0, b_e = 0.0, c_e = 0.0, d_e = 0.0;
 
 //turbine basic efficiency coefficients //  non-Condensing
 double A1_en = 4.3579522488849;
@@ -308,4 +308,4 @@ double A4 = -1.19638058919324e-6;
 double B4 = 7.50620062251362e-7;
 double C4 = -1.899443544787457e-7;
 double D4 = 1.653733711580176e-8;
-double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+SOLAR_THREAD_LOCAL double a = 0.0, b = 0.0, c = 0.0, d = 0.0;

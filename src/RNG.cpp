@@ -25,17 +25,17 @@
 
 
 // Default values for the provided number seed:
-int RNG::_s = 0;
+SOLAR_THREAD_LOCAL int RNG::_s = 0;
 
-uint64_t RNG::_nb_draws = 0;
+SOLAR_THREAD_LOCAL uint64_t RNG::_nb_draws = 0;
 
 
 uint32_t RNG::x_def = 123456789;
 uint32_t RNG::y_def = 362436069;
 uint32_t RNG::z_def = 521288629;
-uint32_t RNG::_x = x_def;
-uint32_t RNG::_y = y_def;
-uint32_t RNG::_z = z_def;
+SOLAR_THREAD_LOCAL uint32_t RNG::_x = 123456789; // = x_def
+SOLAR_THREAD_LOCAL uint32_t RNG::_y = 362436069; // = y_def
+SOLAR_THREAD_LOCAL uint32_t RNG::_z = 521288629; // = z_def
 
 int RNG::get_pid ( void ) {
 #ifdef _MSC_VER

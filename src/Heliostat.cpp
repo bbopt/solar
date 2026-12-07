@@ -24,9 +24,9 @@
 #include "Heliostat.hpp"
 #include "Sun.hpp"
 
-double Heliostat::_width  = 0.0;
-double Heliostat::_length = 0.0;
-int    Heliostat::_IDmax  = 0;
+SOLAR_THREAD_LOCAL double Heliostat::_width  = 0.0;
+SOLAR_THREAD_LOCAL double Heliostat::_length = 0.0;
+SOLAR_THREAD_LOCAL int    Heliostat::_IDmax  = 0;
 
 /*-----------------------------------------------------*/
 /*                     constructor                     */

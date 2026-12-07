@@ -32,9 +32,9 @@ class Sunray {
 
 private:
 
-  static double _azimuth;
-  static double _elevation;
-  static double _minDistance;
+  static SOLAR_THREAD_LOCAL double _azimuth;
+  static SOLAR_THREAD_LOCAL double _elevation;
+  static SOLAR_THREAD_LOCAL double _minDistance;
   
   double _xTarget;
   double _yTarget;

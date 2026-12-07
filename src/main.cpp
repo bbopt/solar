@@ -42,8 +42,8 @@
 #include "Evaluator.hpp"
 #include "sampling.hpp"
 
-#ifdef USE_MPI
-#include <mpi.h>
+#ifdef _OPENMP
+#include <omp.h>
 #endif
 
 // version:
@@ -69,56 +69,17 @@ bool get_options ( int           argc         ,
 		   double      & fidelity     ,
 		   double      & replications   );
 
-// the solar program (called by main()):
-int solar_main ( int argc , char ** argv );
-
-// MPI rank and number of processes (0 and 1 without MPI):
-static int mpi_rank     = 0;
-static int mpi_nb_procs = 1;
-
 /*------------------------------------------------------------------------------*/
 /*                                  main function                               */
 /*------------------------------------------------------------------------------*/
-/* + MPI version (compiled with USE_MPI):                                       */
-/*   - the replications (-rep option) are distributed over the processes        */
-/*   - with one replication (default), process 0 runs the regular version and   */
-/*     the other processes do nothing                                           */
-/*   - only process 0 displays outputs                                          */
-/*------------------------------------------------------------------------------*/
-int main ( int argc , char ** argv ) {
-#ifdef USE_MPI
-  MPI_Init ( &argc, &argv );
-  MPI_Comm_rank ( MPI_COMM_WORLD, &mpi_rank     );
-  MPI_Comm_size ( MPI_COMM_WORLD, &mpi_nb_procs );
-
-  // only process 0 displays:
-  std::ostringstream null_stream;
-  std::streambuf * cout_buf = std::cout.rdbuf();
-  std::streambuf * cerr_buf = std::cerr.rdbuf();
-  if ( mpi_rank != 0 ) {
-    std::cout.rdbuf ( null_stream.rdbuf() );
-    std::cerr.rdbuf ( null_stream.rdbuf() );
-  }
-  
-  int ret = solar_main ( argc, argv );
-
-  std::cout.rdbuf ( cout_buf );
-  std::cerr.rdbuf ( cerr_buf );
-  
-  MPI_Finalize();
-  return ret;
-#else
-  return solar_main ( argc, argv );
-#endif
-}
-
-/*------------------------------------------------------------------------------*/
-/*                               solar_main function                            */
-/*------------------------------------------------------------------------------*/
 /* + another version of the main function is available after this one           */
 /* + it is called main_minimal and is a minimal example of a single evaluation  */
+/* + OpenMP version (compiled with -fopenmp): the replications (-rep option)    */
+/*   are distributed over the threads (number given by OMP_NUM_THREADS); the    */
+/*   outputs are identical to the ones of the serial version. With one          */
+/*   replication (default), the regular serial version is used                  */
 /*------------------------------------------------------------------------------*/
-int solar_main ( int argc , char ** argv ) {
+int main ( int argc , char ** argv ) {
   
   // create problem descriptions:
   std::vector<Problem> problems;
@@ -136,10 +97,6 @@ int solar_main ( int argc , char ** argv ) {
 
     std::string arg1 = toupper(argv[1]);
 
-    // displays and validation are done only by process 0:
-    if ( mpi_rank != 0 && ( argc == 2 || arg1[0] == '-' ) )
-      return 0;
-    
     // <solar -c> or <solar -check>: call validation function:
     if ( arg1 == "-C" || arg1 == "-CHECK" || arg1 == "--C" || arg1 == "--CHECK" )
       return check(false) ? 0 : 1;
@@ -174,8 +131,6 @@ int solar_main ( int argc , char ** argv ) {
     // display help for one problem: <solar pb_id -v> or <solar pb_id -h> :
     if ( toupper(argv[2]) ==  "-V" || toupper(argv[2]) ==  "-H" ||  toupper(argv[2]) ==  "-HELP" ||
 	 toupper(argv[2]) == "--V" || toupper(argv[2]) == "--H" ||  toupper(argv[2]) == "--HELP"    ) {
-      if ( mpi_rank != 0 )
-	return 0;
       display_help ( std::cout, problems, argv[1] );
       return 1;
     }
@@ -187,6 +142,12 @@ int solar_main ( int argc , char ** argv ) {
  
   std::string pb_id  = toupper(argv[1]);
   
+  // number of threads (OpenMP) used for the replications:
+  int nb_threads = 1;
+#ifdef _OPENMP
+  nb_threads = omp_get_max_threads();
+#endif
+
   // get the options:
   std::string x_file;
   bool        verbose      = false;
@@ -198,21 +159,12 @@ int solar_main ( int argc , char ** argv ) {
     display_usage ( std::cout );
     return 1;
   }
-
-  // one replication: process 0 runs the regular (serial) version:
-  if ( mpi_rank != 0 && replications == 1.0 )
-    return 0;
  
   // random seed:
   bool change_seed = false;
   if ( seed < 0 ) {
     change_seed = true;
     seed = RNG::get_pid();
-#ifdef USE_MPI
-    // all processes use the seed of process 0:
-    if ( mpi_nb_procs > 1 && replications != 1.0 )
-      MPI_Bcast ( &seed, 1, MPI_INT, 0, MPI_COMM_WORLD );
-#endif
   }
    
   if ( verbose ) {
@@ -226,11 +178,8 @@ int solar_main ( int argc , char ** argv ) {
       std::cout << replications << std::endl;
     else
       std::cout << "variable with parameter=" << replications << std::endl;
-#ifdef USE_MPI
-    std::cout << "MPI processes: " << mpi_nb_procs;
-    if ( replications == 1.0 && mpi_nb_procs > 1 )
-      std::cout << " (only one is used with one replication)";
-    std::cout << std::endl;
+#ifdef _OPENMP
+    std::cout << "Threads     : " << ( ( replications == 1.0 ) ? 1 : nb_threads ) << std::endl;
 #endif
     std::cout << std::endl;
   }
@@ -257,9 +206,9 @@ int solar_main ( int argc , char ** argv ) {
   // creation of the evaluator:
   Evaluator evaluator ( *pb, std::cout );
 
-  // replications distributed over the MPI processes:
-  if ( mpi_nb_procs > 1 && replications != 1.0 )
-    evaluator.set_use_mpi ( true );
+  // replications distributed over the threads (OpenMP):
+  if ( replications != 1.0 )
+    evaluator.set_nb_threads ( nb_threads );
  
   // read inputs:
   if ( !evaluator.read_x ( x_file ) ) {

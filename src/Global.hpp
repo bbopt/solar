@@ -25,6 +25,7 @@
 #define __GLOBALS_H__
 
 #include <vector>
+#include "ThreadLocal.hpp"
 #include <iostream>
 #include <sstream>
 #include <cmath>
@@ -53,8 +54,8 @@ std::string toupper ( std::string );
 bool string_to_int    ( const std::string & s , int    & i );
 bool string_to_double ( const std::string & s , double & x );
 
-extern double Q_heat_hot;
-extern double Q_heat_cold;
+extern SOLAR_THREAD_LOCAL double Q_heat_hot;
+extern SOLAR_THREAD_LOCAL double Q_heat_cold;
 
 // coefficients for heliostat field prices
 extern double M_Kh, M_Kf, D_Kh, D_Kf, P_Kh, P_Kf, C_Kh, C_Kf, W_Kh, W_Kf, Ma_Kh, Ma_Kf, I_Kh, I_Kf;
@@ -68,10 +69,14 @@ extern double demandProfile_W[24];
 extern double demandProfile_S[24];
 
 // turbine efficiency correction for partial loads
-extern double a, b, c, d, A1, B1, C1, D1, A2, B2, C2, D2, A3, B3, C3, D3, A4, B4, C4, D4;
+// a, b, c, d: modified by the Powerblock constructor:
+extern SOLAR_THREAD_LOCAL double a, b, c, d;
+extern double A1, B1, C1, D1, A2, B2, C2, D2, A3, B3, C3, D3, A4, B4, C4, D4;
 
 // turbine efficiency for condensing multistage
-extern double a_e, b_e, c_e, d_e, A1_e, B1_e, C1_e, D1_e, A2_e, B2_e, C2_e, D2_e, A3_e, B3_e, C3_e, D3_e, A4_e, B4_e, C4_e, D4_e;
+// a_e, b_e, c_e, d_e: modified by the Turbine constructor:
+extern SOLAR_THREAD_LOCAL double a_e, b_e, c_e, d_e;
+extern double A1_e, B1_e, C1_e, D1_e, A2_e, B2_e, C2_e, D2_e, A3_e, B3_e, C3_e, D3_e, A4_e, B4_e, C4_e, D4_e;
 
 // turbine efficiency for non-condensing multistage
 extern double A1_en, B1_en, C1_en, D1_en, A2_en, B2_en, C2_en, D2_en, A3_en, B3_en, C3_en, D3_en, A4_en, B4_en, C4_en, D4_en;

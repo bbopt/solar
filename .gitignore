@@ -31,5 +31,5 @@
 *.out
 *.app
 solar
-solar_mpi
-src/mpi_obj/
+solar_omp
+src/omp_obj/

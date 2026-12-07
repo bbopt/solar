@@ -23,9 +23,9 @@
 /*-------------------------------------------------------------------------------*/
 #include "Sunray.hpp"
 
-double Sunray::_azimuth     = 0.0;
-double Sunray::_elevation   = 0.0;
-double Sunray::_minDistance = 0.0;
+SOLAR_THREAD_LOCAL double Sunray::_azimuth     = 0.0;
+SOLAR_THREAD_LOCAL double Sunray::_elevation   = 0.0;
+SOLAR_THREAD_LOCAL double Sunray::_minDistance = 0.0;
 
 /*------------------------------------------------------------------*/
 /*                              constructor                         */

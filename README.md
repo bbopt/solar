@@ -8,25 +8,28 @@ executable `solar` located in [$SOLAR_HOME/bin](bin).
 
 For Windows users, it is possible to directly use a binary [executable](./bin/solar_WINDOWS.exe).
 
-### Parallel version (MPI)
-A parallel version distributes the replications (option `-rep=R`) over MPI processes.
-It requires an MPI installation providing `mpicxx`. In [$SOLAR_HOME/src](src), type `make mpi`
-to generate the binary executable `solar_mpi` located in [$SOLAR_HOME/bin](bin)
-(`make all` builds both versions). Usage is the same as `solar`, launched with `mpirun`:
+### Parallel version (OpenMP)
+A parallel version distributes the replications (option `-rep=R`) over OpenMP threads.
+In [$SOLAR_HOME/src](src), type `make omp` to generate the binary executable `solar_omp`
+located in [$SOLAR_HOME/bin](bin) (`make all` builds both versions). The compiler must support
+OpenMP (`-fopenmp`); on macOS, Apple clang does not, so use for example
+`make omp OMP_COMPILATOR=g++-14` with the GNU compiler from Homebrew.
+Usage is the same as `solar`; the number of threads is given by the `OMP_NUM_THREADS`
+environment variable (default: number of cores):
 
 ```
-mpirun -np 4 $SOLAR_HOME/bin/solar_mpi pb_id x.txt -rep=R [-seed=S -fid=F -v]
+OMP_NUM_THREADS=4 $SOLAR_HOME/bin/solar_omp pb_id x.txt -rep=R [-seed=S -fid=F -v]
 ```
 
-- The outputs are identical to the ones of the serial version, for any number of processes.
-- Only process 0 displays outputs.
-- With one replication (the default), process 0 runs the regular serial version and the other processes do nothing.
-  The same is true for `-check`, `-h` and `-i`.
+- The outputs are identical to the ones of the serial version, for any number of threads.
+- With one replication (the default), the regular serial version is used. The same is true for `-check`.
 - The seed of each replication depends on the state of the random number generator after the
   previous replication. The parallel version predicts the seeds of the next replications from the
   number of random draws of the last completed replication, and checks every prediction:
   a replication run with a wrongly predicted seed is discarded and run again with the exact seed.
-  The first replication of each point is run alone (by process 0), to find out this number of draws.
+  The first replication of each point is run alone, to find out this number of draws.
+- Each thread has its own random number generator and its own copy of the static and global
+  variables modified during a simulation (see [ThreadLocal.hpp](src/ThreadLocal.hpp)).
 
 ### Validation
 Your **SOLAR** installation must be validated. For this, type `./bin/solar -check`.

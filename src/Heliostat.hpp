@@ -25,6 +25,7 @@
 #define __HELIOSTAT_H__
 
 #include "Constants.hpp"
+#include "ThreadLocal.hpp"
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -38,11 +39,11 @@ class Heliostat {
   
 private:
   
-  static int _IDmax;
+  static SOLAR_THREAD_LOCAL int _IDmax;
   int        _ID;
 
-  static double _width;
-  static double _length;
+  static SOLAR_THREAD_LOCAL double _width;
+  static SOLAR_THREAD_LOCAL double _length;
 
   // Position of the pilar:
   double _x;

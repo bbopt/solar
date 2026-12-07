@@ -470,8 +470,8 @@ bool Evaluator::eval_x ( int           x_index              ,
   int rep_cnt = i_rep;
   int ret;
 
-#ifdef USE_MPI
-  if ( _use_mpi && mpi_size() > 1 )
+#ifdef _OPENMP
+  if ( _nb_threads > 1 )
     ret = replications_parallel ( x_index, seed, fidelity, replications, i_rep, st, rep_cnt,
 				  simulation_completed, cnt_eval, err_msg, verbose );
   else
@@ -514,72 +514,10 @@ bool Evaluator::eval_x ( int           x_index              ,
   return true;
 }
 
-#ifdef USE_MPI
+#ifdef _OPENMP
 
 /*------------------------------------------------------------*/
-/*                     MPI helper functions                   */
-/*------------------------------------------------------------*/
-int Evaluator::mpi_size ( void ) {
-  int flag = 0;
-  MPI_Initialized ( &flag );
-  if ( !flag )
-    return 1;
-  MPI_Finalized ( &flag );
-  if ( flag )
-    return 1;
-  int size = 1;
-  MPI_Comm_size ( MPI_COMM_WORLD, &size );
-  return size;
-}
-
-namespace {
-
-  template <class T> void pack ( std::vector<char> & buf, const T & v ) {
-    const char * p = reinterpret_cast<const char *>(&v);
-    buf.insert ( buf.end(), p, p + sizeof(T) );
-  }
-
-  template <class T> void unpack ( const char *& p, T & v ) {
-    std::memcpy ( &v, p, sizeof(T) );
-    p += sizeof(T);
-  }
-
-  void pack_result ( std::vector<char> & buf, const Replication_Result & res ) {
-    pack ( buf, res.seed );
-    pack ( buf, static_cast<int>(res.status) );
-    pack ( buf, static_cast<int>(res.simc  ) );
-    pack ( buf, static_cast<int>(res.cnt   ) );
-    pack ( buf, res.nb_draws );
-    pack ( buf, static_cast<int>(res.outputs.size()) );
-    for ( size_t i = 0 ; i < res.outputs.size() ; ++i )
-      pack ( buf, res.outputs[i] );
-    pack ( buf, static_cast<int>(res.inter.size()) );
-    for ( size_t i = 0 ; i < res.inter.size() ; ++i )
-      pack ( buf, res.inter[i] );
-    pack ( buf, static_cast<int>(res.err_msg.size()) );
-    buf.insert ( buf.end(), res.err_msg.begin(), res.err_msg.end() );
-  }
-
-  void unpack_result ( const char * p, Replication_Result & res ) {
-    int i, n;
-    unpack ( p, res.seed );
-    unpack ( p, i ); res.status = (i != 0);
-    unpack ( p, i ); res.simc   = (i != 0);
-    unpack ( p, i ); res.cnt    = (i != 0);
-    unpack ( p, res.nb_draws );
-    unpack ( p, n ); res.outputs.resize(n);
-    for ( i = 0 ; i < n ; ++i )
-      unpack ( p, res.outputs[i] );
-    unpack ( p, n ); res.inter.resize(n);
-    for ( i = 0 ; i < n ; ++i )
-      unpack ( p, res.inter[i] );
-    unpack ( p, n );
-    res.err_msg.assign ( p, n );
-  }
-}
-
-/*------------------------------------------------------------*/
-/*             replications distributed with MPI              */
+/*           replications distributed with OpenMP             */
 /*------------------------------------------------------------*/
 /*                                                            */
 /*  The seed of replication r+1 depends on the number of      */
@@ -587,25 +525,25 @@ namespace {
 /*  number is not known before replication r is completed,    */
 /*  but it is usually the same for all replications of a      */
 /*  given point. The replications are then done in batches    */
-/*  of (at most) nb_procs replications:                       */
+/*  of (at most) nb_threads replications:                     */
 /*                                                            */
 /*  1. the seed of the first replication of the batch is      */
 /*     exact; the seeds of the following ones are predicted   */
 /*     with the last observed nb_draws;                       */
-/*  2. replication r+j is done by process j;                  */
-/*  3. all results are shared between all processes, and      */
-/*     each process processes them in order exactly like the  */
-/*     serial version; a result is accepted only if its seed  */
-/*     is equal to the exact seed computed from the actual    */
-/*     nb_draws of the previous replication. Otherwise the    */
-/*     rest of the batch is discarded and a new batch starts  */
-/*     with the exact seed.                                   */
+/*  2. replication r+j is done by thread j, with its own      */
+/*     evaluator and its own RNG (thread-local variables,     */
+/*     see ThreadLocal.hpp);                                  */
+/*  3. the calling thread processes the results in order,     */
+/*     exactly like the serial version; a result is accepted  */
+/*     only if its seed is equal to the exact seed computed   */
+/*     from the actual nb_draws of the previous replication.  */
+/*     Otherwise the rest of the batch is discarded and a new */
+/*     batch starts with the exact seed.                      */
 /*                                                            */
 /*  The first batch contains one replication (nb_draws is     */
-/*  unknown). The results, and the final state of the global  */
-/*  RNG, are identical to the serial version.                 */
-/*  All processes take part, in the same order, so the MPI    */
-/*  collective operations match.                              */
+/*  unknown). The results, and the final state of the RNG of  */
+/*  the calling thread, are identical to the serial version,  */
+/*  for any number of threads.                                */
 /*------------------------------------------------------------*/
 int Evaluator::replications_parallel ( int                 x_index              ,
 				       int                 seed                 ,
@@ -619,10 +557,6 @@ int Evaluator::replications_parallel ( int                 x_index              
 				       std::string       & err_msg              ,
 				       bool                verbose                ) {
 
-  int rank, nb_procs;
-  MPI_Comm_rank ( MPI_COMM_WORLD, &rank     );
-  MPI_Comm_size ( MPI_COMM_WORLD, &nb_procs );
-
   RNG_Stream stream;
 
   int      r        = 0;     // index of the next replication to process
@@ -633,13 +567,14 @@ int Evaluator::replications_parallel ( int                 x_index              
 
   std::vector<int>                seeds, seed_draws;
   std::vector<Replication_Result> results;
-  std::vector<int>                sizes(nb_procs), displs(nb_procs);
-  std::vector<char>               sendbuf, recvbuf;
 
+  const Problem & problem = _problem;
+  const double  * x       = _x[x_index];
+  
   while ( r < i_rep ) {
 
     // batch size:
-    int B = k_known ? std::min ( nb_procs, i_rep - r ) : 1;
+    int B = k_known ? std::min ( _nb_threads, i_rep - r ) : 1;
 
     // predicted seeds:
     // (seed_draws[j]: number of draws used to obtain seeds[j] from seeds[j-1])
@@ -650,29 +585,30 @@ int Evaluator::replications_parallel ( int                 x_index              
     for ( int j = 1 ; j < B ; ++j )
       seeds[j] = next_seed ( seeds[j-1], k_est, stream, seed_draws[j] );
 
-    // replication done by this process:
-    sendbuf.clear();
-    if ( rank < B ) {
-      Replication_Result res;
-      run_replication ( x_index, seeds[rank], fidelity, res );
-      pack_result ( sendbuf, res );
-    }
+    // the replications of the batch, one per thread:
+    results.assign ( B, Replication_Result() );
 
-    // share all results:
-    int my_size = static_cast<int>(sendbuf.size());
-    MPI_Allgather ( &my_size, 1, MPI_INT, &sizes[0], 1, MPI_INT, MPI_COMM_WORLD );
-    int total = 0;
-    for ( int p = 0 ; p < nb_procs ; ++p ) {
-      displs[p] = total;
-      total    += sizes[p];
+#pragma omp parallel for schedule(static,1) num_threads(B)
+    for ( int j = 0 ; j < B ; ++j ) {
+      Replication_Result & res = results[j];
+      try {
+	std::ostringstream null_stream;
+	Evaluator          worker ( problem, null_stream );
+	worker.set_x ( x );
+	worker.run_replication ( 0, seeds[j], fidelity, res );
+      }
+      catch ( ... ) {
+	// (exceptions must not leave the parallel region)
+	res.seed     = seeds[j];
+	res.status   = false;
+	res.simc     = false;
+	res.cnt      = false;
+	res.nb_draws = 0;
+	res.err_msg  = "Error: replication was interrupted for an unknown reason";
+	res.outputs.assign ( problem.get_nb_outputs(), 1e20 );
+	res.inter.clear();
+      }
     }
-    recvbuf.resize ( std::max(total,1) );
-    MPI_Allgatherv ( sendbuf.empty() ? NULL : &sendbuf[0], my_size, MPI_CHAR,
-		     &recvbuf[0], &sizes[0], &displs[0], MPI_CHAR, MPI_COMM_WORLD );
-
-    results.resize(B);
-    for ( int j = 0 ; j < B ; ++j )
-      unpack_result ( &recvbuf[displs[j]], results[j] );
 
     // process the results in order:
     for ( int j = 0 ; j < B ; ++j ) {
